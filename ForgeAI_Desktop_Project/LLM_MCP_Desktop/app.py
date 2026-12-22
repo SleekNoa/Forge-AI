@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog, filedialog
+import speech_recognition as sr
 
 from core.config import load_config, save_config
 from core.db import Database
@@ -157,11 +158,16 @@ class App:
         send_btn = ttk.Button(composer, text="Send  Ctrl+Enter", command=self.send_message)
         send_btn.pack(side="right", padx=(8, 0), fill="y")
 
-        # Toolbar for attachments
+        # Toolbar for attachments and voice
         toolbar = tk.Frame(main, bg="#edf2f7")
         toolbar.pack(fill="x", pady=(5, 0))
         tk.Button(toolbar, text="📎 Attach Image", command=self.attach_image,
                   bg="#e2e8f0", relief="flat", font=("Segoe UI", 9)).pack(side="left", padx=5)
+        self.voice_btn = tk.Button(toolbar, text="🎤 Voice Input", command=self.voice_input,
+                  bg="#4a90d9", fg="white", relief="flat", font=("Segoe UI", 9))
+        self.voice_btn.pack(side="left", padx=5)
+        self.voice_status = tk.Label(toolbar, text="", bg="#edf2f7", fg="#4a90d9", font=("Segoe UI", 8))
+        self.voice_status.pack(side="left", padx=5)
 
         self.new_chat()
 
@@ -207,6 +213,44 @@ class App:
                 "filename": path.name,
                 "size": path.stat().st_size if path.exists() else 0
             }, indent=2))
+
+    def voice_input(self):
+        """Capture audio from microphone and convert to text."""
+        self.voice_status.config(text="Listening...")
+        self.voice_btn.config(state="disabled")
+        
+        def listen():
+            recognizer = sr.Recognizer()
+            try:
+                with sr.Microphone() as source:
+                    recognizer.adjust_for_ambient_noise(source, duration=1)
+                    audio = recognizer.listen(source, timeout=5, phrase_time_limit=10)
+                
+                # Use Google Web Speech API (free, no key required)
+                text = recognizer.recognize_google(audio)
+                self.root.after(0, lambda: self._voice_success(text))
+            except sr.WaitTimeoutError:
+                self.root.after(0, lambda: self._voice_error("No speech detected. Try again."))
+            except sr.UnknownValueError:
+                self.root.after(0, lambda: self._voice_error("Could not understand audio. Try again."))
+            except sr.RequestError as e:
+                self.root.after(0, lambda: self._voice_error(f"Speech service error: {e}"))
+            except Exception as e:
+                self.root.after(0, lambda: self._voice_error(f"Error: {e}"))
+        
+        threading.Thread(target=listen, daemon=True).start()
+
+    def _voice_success(self, text):
+        self.voice_status.config(text="")
+        self.voice_btn.config(state="normal")
+        self.input_box.delete("1.0", tk.END)
+        self.input_box.insert(tk.END, text)
+        self._show_tool_activity(json.dumps({"action": "voice_input", "text": text}, indent=2))
+
+    def _voice_error(self, message):
+        self.voice_status.config(text="")
+        self.voice_btn.config(state="normal")
+        messagebox.showwarning("Voice Input", message)
 
     def create_skill(self):
         """Create a new skill by prompting the agent."""
@@ -362,12 +406,14 @@ class App:
                 title = text[:42].strip() or "Conversation"
                 self.db.rename_conversation(self.current_conversation, title)
             
-            # Show completion
+            # Show completion with token usage
+            token_usage = getattr(self.client, 'last_token_usage', {})
             self.root.after(0, lambda: self._show_tool_activity(json.dumps({
                 "step": "Response complete",
                 "agent": agent_info["name"],
                 "response_length": len(result),
-                "tools_used": "none (Ollama mode)" if "127.0.0.1:11434" in base_url else "check if tools were called"
+                "token_usage": token_usage,
+                "tools_used": "direct tool call" if token_usage.get("tool_used") else "none (Ollama mode)" if "127.0.0.1:11434" in base_url else "check if tools were called"
             }, indent=2)))
             
             self.root.after(0, self._finish_response)

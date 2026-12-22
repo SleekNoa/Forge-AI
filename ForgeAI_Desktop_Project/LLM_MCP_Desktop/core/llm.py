@@ -3,11 +3,18 @@ import re
 import urllib.request
 import urllib.error
 
+def count_tokens(text):
+    """Simple token counter - roughly 4 chars per token for English."""
+    if not text:
+        return 0
+    return len(text) // 4
+
 class APIClient:
     """OpenAI-compatible chat client. Works with any endpoint exposing /chat/completions."""
 
     def __init__(self, config):
         self.config = config
+        self.last_token_usage = {}
 
     def _url(self):
         base = self.config["base_url"].rstrip("/")
@@ -25,10 +32,20 @@ class APIClient:
         messages = [{"role": "system", "content": self.config.get("system_prompt", "")}]
         messages += [{"role": m["role"], "content": m["content"]} for m in history]
 
+        # Track token usage
+        prompt_tokens = sum(count_tokens(m.get("content", "")) for m in messages)
+        
         # For copilot agent, try to detect tool intent and call directly
         if agent_name == "copilot" and mcp_manager:
             tool_result = self._try_direct_tool_call(messages, mcp_manager)
             if tool_result:
+                completion_tokens = count_tokens(tool_result)
+                self.last_token_usage = {
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_tokens + completion_tokens,
+                    "tool_used": True
+                }
                 return tool_result
 
         # Filter tools by agent if specified
@@ -79,14 +96,34 @@ class APIClient:
                         payload["messages"] = messages
                         continue
                     except Exception as e:
+                        completion_tokens = count_tokens(str(e))
+                        self.last_token_usage = {
+                            "prompt_tokens": prompt_tokens,
+                            "completion_tokens": completion_tokens,
+                            "total_tokens": prompt_tokens + completion_tokens,
+                            "error": str(e)
+                        }
                         return f"Tool error: {e}"
                 
+                completion_tokens = count_tokens(content)
+                self.last_token_usage = {
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_tokens + completion_tokens
+                }
                 return content
             else:
-                # OpenAI response format
+                # OpenAI response format - check for token usage in response
                 choice = response["choices"][0]["message"]
                 tool_calls = choice.get("tool_calls") or []
                 if not tool_calls:
+                    completion_tokens = count_tokens(choice.get("content", ""))
+                    usage = response.get("usage", {})
+                    self.last_token_usage = {
+                        "prompt_tokens": usage.get("prompt_tokens", prompt_tokens),
+                        "completion_tokens": usage.get("completion_tokens", completion_tokens),
+                        "total_tokens": usage.get("total_tokens", prompt_tokens + completion_tokens)
+                    }
                     return choice.get("content", "")
 
                 messages.append(choice)
@@ -101,6 +138,7 @@ class APIClient:
                     })
                 payload["messages"] = messages
 
+        self.last_token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         return "The agent reached its tool-call safety limit."
 
     def _try_direct_tool_call(self, messages, mcp_manager):
@@ -172,11 +210,11 @@ class APIClient:
             except Exception as e:
                 return f"SharePoint sites error: {e}"
         
-        # Detect web search queries
-        if any(word in last_user_msg for word in ["search", "find", "look up", "what is", "who is", "how to"]) and "weather" not in last_user_msg and "file" not in last_user_msg and "email" not in last_user_msg and "calendar" not in last_user_msg and "sharepoint" not in last_user_msg and "site" not in last_user_msg:
-            query = messages[-1].get("content", "")
-            for prefix in ["search for", "search", "find", "look up", "what is", "who is", "how to"]:
-                query = re.sub(rf'^{prefix}\s*', '', query, flags=re.IGNORECASE)
+        # Detect web search queries - be more specific to avoid false matches
+        # Only trigger on clear search intent with "search for" or "search " followed by query
+        search_match = re.search(r'\bsearch\s+(?:for\s+)?(.+)', last_user_msg, re.IGNORECASE)
+        if search_match and "weather" not in last_user_msg and "file" not in last_user_msg and "email" not in last_user_msg and "calendar" not in last_user_msg and "sharepoint" not in last_user_msg and "internal site" not in last_user_msg:
+            query = search_match.group(1).strip()
             try:
                 result = mcp_manager.call_tool("copilot__web_search", {"query": query, "count": 5})
                 return f"Search results for '{query}':\n{sanitize(result)}"

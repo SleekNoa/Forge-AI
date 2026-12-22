@@ -1,0 +1,50 @@
+{
+  "base_url": "http://127.0.0.1:11434/v1",
+  "model": "llama3.2",
+  "api_key": "",
+  "system_prompt": "You are a helpful assistant. Use available MCP tools when they are useful.",
+  "mcp_servers": [
+    {
+      "name": "weather",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["C:\\Users\\e40057804\\poolside_mcp_servers\\poolside-mcp-weather\\index.js"],
+      "env": {"OPENWEATHER_API_KEY": "YOUR_API_KEY_HERE"}
+    },
+    {
+      "name": "github",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["C:\\Users\\e40057804\\poolside_mcp_servers\\github-mcp-server\\index.js"]
+    },
+    {
+      "name": "music",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["C:\\Users\\e40057804\\poolside_mcp_servers\\poolside-mcp-music\\index.js"]
+    },
+    {
+      "name": "teams",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["C:\\Users\\e40057804\\poolside_mcp_servers\\poolside-mcp-teams\\index.js"]
+    },
+    {
+      "name": "linkedin",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["C:\\Users\\e40057804\\poolside_mcp_servers\\poolside-mcp-linkedin\\index.js"]
+    },
+    {
+      "name": "microsoft-learn",
+      "transport": "http",
+      "url": "https://learn.microsoft.com/api/mcp"
+    },
+    {
+      "name": "copilot",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["C:\\Users\\e40057804\\poolside_mcp_servers\\poolside-mcp-copilot\\index.js"]
+    }
+  ]
+}
